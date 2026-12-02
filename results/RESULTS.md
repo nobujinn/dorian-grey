@@ -1354,7 +1354,82 @@ group's edited images against all 512 reals.
   the planned training-free localisation (PLAN, localisation prototype). These whole-image numbers are its baseline.
   Next: pixel F1 / IoU of block-wise Method A and the PhotoHolmes methods on CocoGlide and CASIA v2, against TruFor.
 
-## 21. Open issues / next steps
+## 21. Localisation of local AI edits: training-free maps vs. published methods on CocoGlide (2. 12. 2026)
+
+**Question:** can a map without any training (the supervisor's "algorithmic" direction) show *where* a real photo
+was repainted? Data: the 512 edited CocoGlide images with their masks (section 20); the 512 reals only for the
+image-level column.
+**Maps** (run `localize_cocoglide/20261202-160946`; code `localize.py`, `experiments/localize.py`):
+- *ours, no training:* `consistency_*` = block-wise Method A (165 features in 64 px windows, stride 16; anomaly =
+  mean squared robust z-score against the image's own median / MAD; `all` and per feature group); `noise` = local
+  noise level (Laplacian residual, 32 px windows) as a robust z-score;
+- *published, no training* (PhotoHolmes implementations, `scripts/photoholmes_maps.py`, separate environment):
+  Splicebuster (co-occurrence of noise residuals), Noisesniffer (noise-level inconsistency, outputs a binary mask),
+  ZERO (JPEG-grid analysis, binary mask);
+- *published, learned (reference):* TruFor, trained on forgery datasets (its authors' weights);
+- *trivial baselines:* `whole_image` (every pixel marked), `random` (uniform noise, seeded).
+**Metrics** (per edited image, then the mean): pixel AUC of the raw map (0.5 = no localisation); F1 and IoU at 0.5
+of the min-max normalised map ("fixed"); best F1 over the thresholds of each image ("best", optimistic, the
+convention in the TruFor paper's tables); image AUC of the map maximum (512 reals vs. 512 edited).
+An empty map (all zeros) counts as "everything marked" in the fixed F1, the same as `whole_image`.
+
+### 21.1 All 512 edited images
+
+| Map | Training | Pixel AUC | F1 fixed | IoU fixed | F1 best | Image AUC (max) |
+|---|---|---|---|---|---|---|
+| `whole_image` (baseline) | – | 0.500 | 0.355 | 0.252 | 0.355 | – |
+| `random` (baseline) | – | 0.500 | 0.281 | 0.177 | 0.355 | – |
+| Block-wise A, all features | none | 0.495 | 0.142 | 0.092 | 0.441 | 0.507 |
+| Block-wise A, spectrum | none | 0.541 | 0.170 | 0.111 | 0.451 | 0.525 |
+| Block-wise A, periodic | none | 0.459 | 0.117 | 0.070 | 0.382 | 0.526 |
+| Block-wise A, residual | none | 0.507 | 0.171 | 0.113 | 0.455 | 0.508 |
+| Block-wise A, DCT | none | 0.471 | 0.113 | 0.070 | 0.418 | 0.504 |
+| Noise level (ours) | none | 0.500 | 0.127 | 0.077 | 0.400 | 0.536 |
+| Splicebuster | none | 0.436 | 0.173 | 0.110 | 0.410 | 0.488 |
+| Noisesniffer | none | 0.617 | 0.371 | 0.259 | 0.442 | 0.554 |
+| ZERO | none | 0.500 | 0.355 | 0.252 | 0.355 | 0.500 |
+| **TruFor** | learned | **0.859** | 0.367 | **0.276** | **0.703** | **0.713** |
+
+### 21.2 F1 best by edited share of the image
+
+| Map | < 10 % | 10–25 % | > 25 % |
+|---|---|---|---|
+| `whole_image` = `random` | 0.104 | 0.281 | 0.645 |
+| Block-wise A, all / residual | 0.195 / 0.215 | 0.404 / 0.431 | 0.704 / 0.704 |
+| Noise level (ours) | 0.171 | 0.338 | 0.662 |
+| Splicebuster | 0.187 | 0.347 | 0.665 |
+| Noisesniffer | 0.192 | 0.438 | 0.687 |
+| **TruFor** | **0.538** | **0.726** | **0.849** |
+
+**Findings**
+- **No training-free method localises GLIDE inpainting on CocoGlide** — neither ours nor the three published ones.
+  Pixel AUC is 0.44–0.54 for all of them (Noisesniffer 0.62 is the only one above chance, and it is a binary mask).
+  Their best-threshold F1 (0.38–0.46) is only a little above the trivial 0.355, and per-image threshold choice
+  gives that margin to any non-constant map (`random` has 0.355 only because its best threshold marks everything).
+- **The maps follow image content**, not the edit (figure `examples.png`): flat areas (sky, ceiling, walls) and
+  strongly textured areas stand out from the image median, whether edited or not. Fixed-threshold F1 of our maps
+  (0.11–0.17) is *below* marking everything (0.355).
+- **TruFor does localise** (pixel AUC 0.86, F1 best 0.70, 0.54 even for edits under 10 % of the image), and gives
+  the best image-level detection of all maps (0.71; compare whole-image B, 0.71, section 20).
+- **Why the training-free cues fail here (hypothesis, consistent with the maps):** they assume that the untouched
+  part carries a camera / compression trace that the edit lacks. CocoGlide images were resized to 256 × 256 and saved
+  as PNG, so there is no JPEG grid (ZERO finds nothing in any of the 1,024 images) and resampling smooths the
+  sensor noise in the whole image; GLIDE's output is upsampled, too. Both regions are then "trace-free", and the
+  remaining differences are content. Test planned on CASIA v2 (spliced JPEGs from cameras, where these cues are
+  designed to work).
+- **Fixed-threshold F1 depends on the map convention.** TruFor at 0.5 of the *raw* map marks only 3.6 % of pixels
+  (F1 0.153); after min-max normalisation 0.367. Comparisons in the thesis use the threshold-free pixel AUC and the
+  best F1, and name the convention.
+- **Empty binary masks:** ZERO returned an empty mask for all 1,024 images; Noisesniffer for 102 of 512 edited
+  and 157 of 512 real images. Their fixed F1 is therefore largely the `whole_image` number.
+- **Consequence for the framework:** a training-free localisation map is explainable, but on resized / re-encoded
+  images it is not reliable. Plan: evaluate on CASIA v2 before deciding; candidate fall-back = TruFor-style learned
+  map as an optional comparison (licence: non-profit, so not bundled).
+
+Licences of the baselines (only evaluated, not part of the package): Splicebuster research-only, Noisesniffer
+GPL-3, ZERO AGPL-3, TruFor non-profit research.
+
+## 22. Open issues / next steps
 
 - **Aligned data (19):** not adopted (robustness cost, smoothness shortcut, 19.4). BP2 at most: reconstructions plus
   resize / blur augmentation of the reals. Chameleon to be added to the standard independent sets.
@@ -1376,4 +1451,4 @@ group's edited images against all 512 reals.
 - Patch heatmap explanation for Method B.
 - Face manipulation (15): cross-dataset test (Celeb-DF v2), combination of A and B (complementary on
   NeuralTextures vs. identity swaps), more frames per video.
-- Local manipulation with localisation (CASIA / IMD2020 masks).
+- Local manipulation with localisation: CocoGlide done (21); CASIA v2 next (camera JPEG splices).

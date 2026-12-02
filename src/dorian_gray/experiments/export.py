@@ -13,6 +13,7 @@ from dorian_gray.config import REPO_ROOT, RUNS_DIR
 RESULTS_DIR = REPO_ROOT / "results"
 KEEP = {".csv", ".json", ".pdf", ".png"}
 SKIP = {"method_b_prototype"}  # pre-refactor runs, reproduced exactly by method_b
+# runs/maps_<dataset>/ hold raw per-image maps of external tools (input of `localize`), not results
 # Older runs that RESULTS.md still cites and the latest run does not contain (other models), exported to
 # results/<experiment>/<run>/ next to the latest one.
 PINNED = {
@@ -30,7 +31,8 @@ def copy_tables(source, target):
 
 
 def main():
-    for experiment in sorted(p for p in RUNS_DIR.iterdir() if p.is_dir() and p.name not in SKIP):
+    for experiment in sorted(p for p in RUNS_DIR.iterdir()
+                             if p.is_dir() and p.name not in SKIP and not p.name.startswith("maps_")):
         runs = sorted(p for p in experiment.iterdir() if p.is_dir())
         source = experiment if experiment.name == "figures" else (runs[-1] if runs else None)
         if source is None:

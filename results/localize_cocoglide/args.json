@@ -1,0 +1,12 @@
+{
+  "name": "cocoglide",
+  "root": "E:\\datasets\\cocoglide",
+  "manifest": "manifest.csv",
+  "external_maps": [
+    "trufor=runs/maps_cocoglide/trufor",
+    "noisesniffer=runs/maps_cocoglide/noisesniffer",
+    "splicebuster=runs/maps_cocoglide/splicebuster",
+    "zero=runs/maps_cocoglide/zero"
+  ],
+  "workers": 10
+}
