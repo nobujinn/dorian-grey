@@ -1,0 +1,12 @@
+{
+  "name": "casia2",
+  "root": "E:\\datasets\\casia2",
+  "manifest": "manifest.csv",
+  "external_maps": [
+    "trufor=runs/maps_casia2/trufor",
+    "noisesniffer=runs/maps_casia2/noisesniffer",
+    "splicebuster=runs/maps_casia2/splicebuster",
+    "zero=runs/maps_casia2/zero"
+  ],
+  "workers": 10
+}

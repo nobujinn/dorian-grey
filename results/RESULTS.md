@@ -1429,7 +1429,80 @@ An empty map (all zeros) counts as "everything marked" in the fixed F1, the same
 Licences of the baselines (only evaluated, not part of the package): Splicebuster research-only, Noisesniffer
 GPL-3, ZERO AGPL-3, TruFor non-profit research.
 
-## 22. Open issues / next steps
+## 22. Localisation on camera photos: CASIA v2.0 splicing and copy-move (2. 12. 2026)
+
+**Question:** do the training-free maps of section 21 work where their assumptions hold, i.e. on camera JPEGs
+manipulated by hand (traces of a different camera / compression in the pasted region), unlike resized PNGs?
+**Data** (`data/casia2.py`): CASIA v2.0 (Dong et al. 2013), masks of Pham et al. 2019 in the corrected version
+(SunnyHaze, 17 masks fixed). Fixed subset (seed 0): 250 images per group spliced / copy-move × JPEG / TIFF
+(the TIFFs are uncompressed saves of manipulated JPEG photos) and 1,000 authentic JPEGs. Only JPEG reals, because
+60 % of CASIA's tampered images are TIFF and almost all authentic ones JPEG: a whole-image score could detect the
+format. Edited share is small: median 2.4 % (copy-move), 5.7 % / 7.5 % (spliced JPEG / TIFF).
+**Maps and metrics:** as in section 21 (run `localize_casia2/20261202-221324`; image AUC now per group against
+the same 1,000 reals).
+**Caveat, TruFor:** CASIA v2 is part of TruFor's training data (TruFor paper, training set list), so its numbers
+here are in-distribution and possibly on training images; it is not a fair reference on this set (it is on
+CocoGlide, section 21, which TruFor did not train on).
+
+### 22.1 Pixel AUC (0.5 = no localisation)
+
+| Map | Training | Copy-move JPEG | Copy-move TIFF | Spliced JPEG | Spliced TIFF | All |
+|---|---|---|---|---|---|---|
+| Block-wise A, all features | none | 0.520 | 0.565 | 0.618 | **0.628** | **0.583** |
+| Block-wise A, spectrum | none | 0.529 | 0.505 | **0.641** | 0.616 | 0.573 |
+| Block-wise A, residual | none | 0.483 | 0.482 | 0.615 | 0.613 | 0.548 |
+| Block-wise A, DCT | none | 0.522 | 0.544 | 0.581 | 0.565 | 0.553 |
+| Block-wise A, periodic | none | 0.474 | 0.490 | 0.457 | 0.480 | 0.476 |
+| Noise level (ours) | none | 0.475 | 0.494 | 0.546 | 0.510 | 0.506 |
+| Splicebuster | none | 0.447 | 0.479 | 0.484 | 0.515 | 0.481 |
+| Noisesniffer | none | 0.491 | 0.506 | 0.544 | 0.530 | 0.518 |
+| ZERO | none | 0.513 | **0.652** | 0.506 | 0.562 | 0.558 |
+| *TruFor (trained on CASIA v2)* | learned | *0.908* | *0.980* | *0.989* | *0.978* | *0.964* |
+
+### 22.2 F1 best (per-image best threshold); trivial baseline = marking everything
+
+| Map | Copy-move JPEG | Copy-move TIFF | Spliced JPEG | Spliced TIFF | All |
+|---|---|---|---|---|---|
+| `whole_image` (= `random`, ±0.001) | 0.137 | 0.103 | 0.199 | 0.214 | 0.163 |
+| Block-wise A, all features | 0.192 | 0.199 | 0.330 | **0.373** | **0.273** |
+| Block-wise A, spectrum | **0.207** | 0.162 | **0.347** | 0.362 | 0.269 |
+| Noise level (ours) | 0.169 | 0.142 | 0.285 | 0.299 | 0.224 |
+| Splicebuster | 0.180 | 0.152 | 0.286 | 0.317 | 0.234 |
+| Noisesniffer | 0.153 | 0.123 | 0.239 | 0.256 | 0.193 |
+| ZERO | 0.160 | **0.375** | 0.209 | 0.315 | 0.265 |
+| *TruFor (trained on CASIA v2)* | *0.680* | *0.806* | *0.875* | *0.932* | *0.823* |
+
+### 22.3 Image level: AUC of the map maximum, each group vs. the 1,000 authentic JPEGs
+
+| Map | Copy-move JPEG | Copy-move TIFF | Spliced JPEG | Spliced TIFF | All |
+|---|---|---|---|---|---|
+| Block-wise A, all / spectrum | 0.465 / 0.470 | 0.444 / 0.516 | 0.489 / 0.529 | 0.457 / 0.545 | 0.464 / 0.515 |
+| Noise level / Splicebuster / Noisesniffer | 0.53 / 0.51 / 0.50 | 0.48 / 0.51 / 0.51 | 0.54 / 0.50 / 0.54 | 0.54 / 0.50 / 0.51 | 0.52 / 0.51 / 0.52 |
+| ZERO | 0.516 | **0.714** | 0.507 | 0.588 | 0.582 |
+| *TruFor (trained on CASIA v2)* | *0.790* | *0.930* | *0.929* | *0.983* | *0.908* |
+
+Binary maps: ZERO marks a region in 108 / 250 copy-move TIFFs, 45 spliced TIFFs, 9 + 4 of the JPEG groups and
+3 of 1,000 reals; Noisesniffer marks a region in 727 of 1,000 reals (as often as in tampered images, 73-82 %).
+
+**Findings**
+- **On camera photos, block-wise Method A localises splices weakly** — the first training-free signal in this
+  work: pixel AUC 0.62-0.64 and best F1 0.33-0.37 vs. 0.20-0.21 for marking everything, on both JPEG and TIFF
+  splices. It is the best training-free map on spliced images, ahead of Splicebuster, Noisesniffer and ZERO.
+  Weak: most of the map still follows content (figure `examples.png`).
+- **Copy-move is not localised by any trace-based map** (pixel AUC 0.45-0.57 except ZERO on TIFF): the moved
+  region comes from the same photo, with the same camera noise and compression history; this is expected (a
+  copy-move needs a *matching* method that finds duplicated regions, not an inconsistency method).
+- **ZERO works exactly where its assumption holds:** a JPEG photo saved as TIFF after a copy-move keeps the 8×8
+  JPEG grid everywhere except in the moved region (shifted grid). Pixel AUC 0.65, image AUC 0.71, almost no false
+  alarms (3 / 1,000 reals); on images saved again as JPEG the new compression hides the grid (0.51).
+- **Image-level detection from the training-free maps is at chance** (0.44-0.55) except ZERO on TIFF: the map
+  maximum of an untouched photo (content extremes) is as high as that of an edited one. A decision needs an
+  a-contrario threshold (PLAN, trick 3) rather than the raw maximum.
+- **Comparison with CocoGlide (21):** the same maps that are at chance on resized PNG with AI inpainting show a
+  signal on camera splices. The cue is the different acquisition history, which resizing removes.
+- **TruFor's high numbers here are not evidence** (trained on CASIA v2); its fair result is CocoGlide (21).
+
+## 23. Open issues / next steps
 
 - **Aligned data (19):** not adopted (robustness cost, smoothness shortcut, 19.4). BP2 at most: reconstructions plus
   resize / blur augmentation of the reals. Chameleon to be added to the standard independent sets.
@@ -1451,4 +1524,6 @@ GPL-3, ZERO AGPL-3, TruFor non-profit research.
 - Patch heatmap explanation for Method B.
 - Face manipulation (15): cross-dataset test (Celeb-DF v2), combination of A and B (complementary on
   NeuralTextures vs. identity swaps), more frames per video.
-- Local manipulation with localisation: CocoGlide done (21); CASIA v2 next (camera JPEG splices).
+- Local manipulation with localisation: CocoGlide (21) and CASIA v2 (22) done. Next: a-contrario decision on
+  the maps (image-level score), fusion of block-wise A with ZERO (grid) and a copy-move matcher; a test set
+  TruFor was not trained on with camera splices (Columbia, DSO-1) for a fair learned reference.

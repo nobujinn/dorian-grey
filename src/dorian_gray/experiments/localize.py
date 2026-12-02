@@ -85,7 +85,8 @@ def example_figure(df: pd.DataFrame, root: Path, out: Path, external: dict | Non
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     edited = df[df["mask"].notna()]
-    picks = edited.groupby("source").head(2).head(n)
+    per_group = -(-n // edited.source.nunique())  # ceil: every edited group shown at least once
+    picks = edited.groupby("source").head(per_group).head(n)
     cols = ["image", "true mask", "consistency_all", "noise", *external]
     fig, ax = plt.subplots(len(picks), len(cols), figsize=(2.6 * len(cols), 2.6 * len(picks)))
     for r, (_, row) in enumerate(picks.iterrows()):
@@ -133,12 +134,17 @@ def main():
     cols = ["pixel_auc", "f1_fixed", "iou_fixed", "f1_best"]
     summary = pd.concat([edited.groupby("method")[cols].mean().assign(source="all"),
                          edited.groupby(["method", "source"])[cols].mean().reset_index("source")]).reset_index()
-    det = []
+    det = []  # image level: all edited images, and each edited group, against all real images
     for m, g in per[~per.method.isin(["whole_image", "random"])].groupby("method"):
         if g.label.nunique() < 2:
             continue
-        det.append({"method": m, "image_auc_max": roc_auc_score(g.label, g["max"])})
-    summary = summary.merge(pd.DataFrame(det), on="method", how="left")
+        real = g[g.label == 0]
+        det.append({"method": m, "source": "all", "image_auc_max": roc_auc_score(g.label, g["max"])})
+        for src, e in g[g.label == 1].groupby("source"):
+            both = pd.concat([real, e])
+            det.append({"method": m, "source": src, "image_auc_max": roc_auc_score(both.label, both["max"])})
+    summary = summary.merge(pd.DataFrame(det, columns=["method", "source", "image_auc_max"]),
+                            on=["method", "source"], how="left")
     summary.to_csv(out / "summary.csv", index=False)
     example_figure(df, args.root, out, external)
 
