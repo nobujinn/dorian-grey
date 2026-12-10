@@ -10,6 +10,8 @@ Default models (results log 14, 16; supervisor question 7): every image re-encod
 extraction (removes the file-format shortcut), trained on Community Forensics + NTIRE training data with
 augmentation; threshold for a 5 % false-positive rate on the pooled validation reals.
 Scores are not calibrated probabilities yet (calibration is a planned step), and the report says so.
+For local edits, block-wise Method A (`localize.edit_map`, training-free, on the original pixels) adds a map of the
+regions whose traces disagree with the rest of the image (`report["map"]`); it has no decision threshold.
 
 The models come from experiment runs and are copied to models/ (git-ignored) by `export_models`.
 """
@@ -91,7 +93,8 @@ class Detector:
         return {"score": score, "verdict": _verdict(score, self.meta["b"]["threshold"]),
                 "threshold": self.meta["b"]["threshold"]}
 
-    def __call__(self, image) -> dict:
+    def analyse(self, image, with_map: bool = True) -> tuple[dict, dict | None]:
+        """The report plus, if `with_map`, the full `localize.edit_map` result (pixel maps, for saving an overlay)."""
         name = str(image) if not isinstance(image, Image.Image) else "<image>"
         im = image if isinstance(image, Image.Image) else Image.open(image)
         im.load()
@@ -104,8 +107,16 @@ class Detector:
         report["verdict"], report["score"] = main["verdict"], main["score"]
         report["score_note"] = "uncalibrated score in [0, 1]; threshold set for 5 % false positives on validation data"
         report["normalised"] = any(self.meta[m].get("input") for m in self.models)
+        edit = None
+        if with_map:
+            from dorian_gray.localize import edit_map
+            edit = edit_map(im)
+            report["map"] = edit["summary"]
         report["explanation"] = explain_text(report)
-        return report
+        return report, edit
+
+    def __call__(self, image, with_map: bool = True) -> dict:
+        return self.analyse(image, with_map)[0]
 
 
 def explain_text(report: dict) -> list[str]:
@@ -126,15 +137,32 @@ def explain_text(report: dict) -> list[str]:
     if report.get("format") == "JPEG" and not report.get("normalised"):
         lines.append("Note: the image is JPEG-compressed. Compression hides generator traces, so Method A "
                      "tends to call JPEG fakes real (results log sections 3.2, 7.2).")
+    lines += map_text(report.get("map"))
     return lines
+
+
+def map_text(summary: dict | None) -> list[str]:
+    """Human-readable lines for the local-consistency map (empty if no map was computed)."""
+    if not summary:
+        return []
+    if not summary["available"]:
+        return [f"Local consistency map: not computed ({summary['reason']})."]
+    if not summary["regions"]:
+        return ["Local consistency map: no region stands out from the rest of the image."]
+    r = summary["regions"][0]
+    x0, y0, x1, y1 = r["box"]
+    return [f"Local consistency map: the most inconsistent region is at x {x0}-{x1}, y {y0}-{y1} px "
+            f"({r['area_share']:.0%} of the image), mainly in the {GROUP_TEXT[r['group']]}.",
+            "  This map is training-free and has no decision threshold: it shows where the traces differ, "
+            "not whether the image was edited."]
 
 
 _default = None
 
 
-def detect(image, methods: tuple[str, ...] = ("a", "b")) -> dict:
+def detect(image, methods: tuple[str, ...] = ("a", "b"), with_map: bool = True) -> dict:
     """Convenience wrapper with a cached Detector."""
     global _default
     if _default is None or set(_default.models) != set(methods):
         _default = Detector(methods)
-    return _default(image)
+    return _default(image, with_map)

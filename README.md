@@ -29,14 +29,21 @@ Without an NVIDIA GPU everything runs on the CPU.
 
 ```
 uv run dorian-gray --export-models          # copy the chosen trained models from runs/ to models/
-uv run dorian-gray photo.jpg                # verdict + explanation
+uv run dorian-gray photo.jpg                # verdict + explanation + local-consistency map summary
 uv run dorian-gray photo.jpg --json         # full report
+uv run dorian-gray photo.jpg --map-dir out  # also save out/photo_map.png (heat map + region boxes)
+uv run dorian-gray photo.jpg --no-map       # skip the map (faster)
 ```
 
 ```python
 from dorian_gray.detector import detect
-report = detect("photo.jpg")   # verdict, score, per-method scores, Method A evidence per feature group
+report = detect("photo.jpg")   # verdict, score, per-method scores, Method A evidence per feature group, map
 ```
+
+The map (`report["map"]`) is block-wise Method A on the original pixels: 64 px windows, stride 16 px (coarser
+for large photos, never resampled), each window compared with the rest of the same image. It lists the most
+inconsistent regions and which feature group differs there. It is training-free and has no decision threshold:
+it shows *where* the traces disagree, not *whether* the image was edited (results log sections 21, 22).
 
 Method B (CLIP probe) gives the verdict; Method A (forensic features, boosted trees) explains it with
 TreeSHAP contributions per feature group. The default models re-encode every image as JPEG q75 before

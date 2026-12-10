@@ -18,10 +18,15 @@ Assumption of both: the edited region is the minority of the image. If more than
 "different" part is the untouched rest, and the map marks the wrong side (reported per edited-area share).
 Pixel maps are the mean of the scores of all windows covering a pixel; `normalise` scales a map to [0, 1] per image
 (min-max), a fixed convention so that one threshold (0.5) can be applied to every image.
+
+`edit_map` is the framework's entry point (used by `detector.Detector`): the consistency map plus a JSON-ready
+summary (candidate regions and the feature group that dominates each). It has no decision threshold: image-level
+detection from the map maximum is at chance (results log 21.1, 22.3), so the report shows *where* the traces disagree
+and *which* trace, not *whether* the image was edited.
 """
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 from scipy import ndimage
 
 from dorian_gray.methods.forensic import GROUPS, feature_group, feature_names, image_features
@@ -29,6 +34,11 @@ from dorian_gray.methods.forensic import GROUPS, feature_group, feature_names, i
 WIN, STRIDE = 64, 16
 NOISE_WIN = 32
 Z_CLIP = 8.0
+MAX_WINDOWS = 2000          # ~11 s on one CPU core (~185 windows/s); larger images get a coarser stride
+STRIDES = (16, 32, 48, 64)  # multiples of 8, so every window stays on the 8x8 JPEG grid
+MAP_NOTE = ("Training-free map without a decision threshold: it shows where the image's traces differ from the rest "
+            "of the image, not whether it was edited. Most informative for splices in camera photos; on resized "
+            "images and AI inpainting it often follows image content (results log 21, 22).")
 
 
 def _rgb(image) -> np.ndarray:
@@ -101,3 +111,67 @@ def noise_map(image, win: int = NOISE_WIN) -> np.ndarray:
 def normalise(m: np.ndarray) -> np.ndarray:
     lo, hi = float(m.min()), float(m.max())
     return (m - lo) / (hi - lo) if hi > lo else np.zeros_like(m, dtype=np.float64)
+
+
+def choose_stride(h: int, w: int, max_windows: int = MAX_WINDOWS, win: int = WIN) -> int:
+    """Smallest stride in `STRIDES` with at most `max_windows` windows (the largest one otherwise).
+
+    Large photos get a coarser map rather than a resampled image: resampling would change exactly the traces the
+    map measures. The experiments (results log 21, 22) used stride 16 on images of at most ~800 px.
+    """
+    for s in STRIDES:
+        if len(window_positions(h, w, win, s)) <= max_windows:
+            return s
+    return STRIDES[-1]
+
+
+def regions(maps: dict[str, np.ndarray], norm: np.ndarray, threshold: float = 0.5, top: int = 3) -> list[dict]:
+    """Connected areas of the normalised map at or above `threshold`, strongest peak first.
+
+    For each: bounding box [x0, y0, x1, y1] (pixels, exclusive end), share of the image, peak anomaly, and the feature
+    group with the highest mean anomaly inside the area (which trace is inconsistent there).
+    """
+    lab, _ = ndimage.label(norm >= threshold)
+    out = []
+    for i, sl in enumerate(ndimage.find_objects(lab), start=1):
+        inside = lab[sl] == i
+        group = max(GROUPS, key=lambda g: float(maps[g][sl][inside].mean()))
+        out.append({"box": [sl[1].start, sl[0].start, sl[1].stop, sl[0].stop],
+                    "area_share": float(inside.sum() / norm.size),
+                    "peak": float(maps["all"][sl][inside].max()),
+                    "group": group})
+    return sorted(out, key=lambda r: -r["peak"])[:top]
+
+
+def edit_map(image, max_windows: int = MAX_WINDOWS, threshold: float = 0.5, top: int = 3) -> dict:
+    """Block-wise Method A for the framework report.
+
+    Returns {"summary": JSON-ready dict, "maps": pixel maps per group (numpy), "normalised": 'all' map in [0, 1]};
+    for an image smaller than one window only {"summary": {"available": False, ...}}.
+    """
+    rgb = _rgb(image)
+    h, w = rgb.shape[:2]
+    if min(h, w) < WIN:
+        return {"summary": {"available": False, "reason": f"image smaller than one {WIN} px window"}}
+    stride = choose_stride(h, w, max_windows)
+    maps = consistency_map(rgb, WIN, stride)
+    norm = normalise(maps["all"])
+    summary = {"available": True, "method": "block-wise Method A (training-free)", "window": WIN, "stride": stride,
+               "windows": len(window_positions(h, w, WIN, stride)),
+               "anomaly_max": float(maps["all"].max()), "anomaly_median": float(np.median(maps["all"])),
+               "threshold": threshold, "marked_share": float((norm >= threshold).mean()),
+               "regions": regions(maps, norm, threshold, top), "note": MAP_NOTE}
+    return {"summary": summary, "maps": maps, "normalised": norm}
+
+
+def map_image(image, result: dict) -> Image.Image:
+    """Heat-map overlay of `edit_map`'s normalised map on the grey image, region boxes in cyan (for the CLI / UI)."""
+    from matplotlib import colormaps
+    rgb = _rgb(image).astype(np.float32)
+    heat = colormaps["inferno"](result["normalised"])[..., :3] * 255.0
+    out = Image.fromarray(np.uint8(0.45 * rgb.mean(axis=2, keepdims=True) + 0.55 * heat))
+    draw = ImageDraw.Draw(out)
+    for r in result["summary"]["regions"]:
+        x0, y0, x1, y1 = r["box"]
+        draw.rectangle([x0, y0, x1 - 1, y1 - 1], outline=(0, 255, 255), width=2)
+    return out

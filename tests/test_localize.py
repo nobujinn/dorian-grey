@@ -1,7 +1,40 @@
+import json
+
 import numpy as np
+from PIL import Image
 
 from dorian_gray.experiments.localize import pixel_scores
-from dorian_gray.localize import _paint, normalise, robust_z, window_positions
+from dorian_gray.localize import (GROUPS, MAX_WINDOWS, _paint, choose_stride, edit_map, map_image, normalise,
+                                  robust_z, window_positions)
+
+
+def test_choose_stride_keeps_small_images_fine_and_caps_large_ones():
+    assert choose_stride(256, 256) == 16                       # the stride of the experiments
+    assert choose_stride(1024, 1024) == 32                     # 3,721 windows at 16 > MAX_WINDOWS
+    assert len(window_positions(1024, 1024, 64, 32)) <= MAX_WINDOWS
+    assert choose_stride(3000, 4000) == 64                     # 12 MP photo: the coarsest stride, never resampled
+
+
+def test_edit_map_finds_a_pasted_noisy_patch():
+    rng = np.random.default_rng(0)
+    yy, xx = np.mgrid[0:256, 0:256]
+    base = np.stack([60 + 0.5 * xx, 80 + 0.4 * yy, 100 + 0.2 * (xx + yy)], axis=2) + rng.normal(0, 1, (256, 256, 3))
+    base[96:160, 128:192] += rng.normal(0, 25, (64, 64, 3))  # a "pasted" region with very different noise
+    image = Image.fromarray(np.uint8(np.clip(base, 0, 255)))
+    result = edit_map(image)
+    s = result["summary"]
+    assert s["available"] and s["stride"] == 16 and s["regions"]
+    x0, y0, x1, y1 = s["regions"][0]["box"]
+    assert x0 < 192 and x1 > 128 and y0 < 160 and y1 > 96   # the strongest region overlaps the patch
+    assert s["regions"][0]["group"] in GROUPS
+    assert result["normalised"].shape == (256, 256) and set(result["maps"]) == {"all", *GROUPS}
+    json.dumps(s)  # the summary goes into the JSON report
+    assert map_image(image, result).size == image.size
+
+
+def test_edit_map_small_image_is_reported_not_computed():
+    s = edit_map(Image.new("RGB", (48, 200)))["summary"]
+    assert s["available"] is False and "window" in s["reason"]
 
 
 def test_windows_cover_every_pixel():

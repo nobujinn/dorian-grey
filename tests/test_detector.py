@@ -29,4 +29,13 @@ def test_detector_report_and_explanation(models_dir):
     assert set(a["groups"]) == {"spectrum", "periodic", "residual", "dct"} and len(a["top_features"]) == 5
     assert report["explanation"][0].startswith("Verdict:")
     assert sum(line.startswith("  - ") for line in report["explanation"]) == 4
+    assert report["map"]["available"] and report["map"]["regions"]
+    assert any(line.startswith("Local consistency map:") for line in report["explanation"])
     json.dumps(report)  # the report must be JSON-serialisable
+
+
+def test_detector_without_map(models_dir):
+    image = Image.fromarray(np.random.default_rng(2).integers(0, 256, (96, 96, 3), dtype=np.uint8))
+    report = detector.Detector(("a",), models_dir)(image, with_map=False)
+    assert "map" not in report
+    assert not any(line.startswith("Local consistency map:") for line in report["explanation"])
